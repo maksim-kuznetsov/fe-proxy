@@ -1,0 +1,38 @@
+{
+	email {$ACME_EMAIL}
+}
+
+# HTTP: ACME HTTP-01 и редирект на внешний HTTPS-порт 8443.
+http://{$DOSKA_DOMAIN} {
+	redir https://{host}:8443{uri}
+}
+
+http://{$MYWISHES_DOMAIN} {
+	redir https://{host}:8443{uri}
+}
+
+{$DOSKA_DOMAIN} {
+	encode gzip
+	reverse_proxy {$DOSKA_UPSTREAM} {
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-Host {hostport}
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+	}
+}
+
+{$MYWISHES_DOMAIN} {
+	encode gzip
+	reverse_proxy {$MYWISHES_UPSTREAM} {
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-Host {hostport}
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+	}
+}
