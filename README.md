@@ -36,8 +36,8 @@ Upstream'ы edge: `doska → 192.168.2.195:8080`, `mywishes → 192.168.2.251:80
 | `edge.env` | home edge: `/etc/caddy/edge.env` (домены + LAN-адреса, без секретов) |
 | `override.conf` | home edge: `/etc/systemd/system/caddy.service.d/override.conf` |
 | `install-edge.sh` | запуск на PVE (создаёт LXC + Caddy) |
-| `vps-gateway/nginx-stream.conf` | VPS: `/etc/nginx/streams.d/gateway.conf` |
-| `vps-gateway/nginx-http.conf` | VPS: `/etc/nginx/sites-available/gateway` |
+| `vps-gateway/install-vps.sh` | VPS: `cd vps-gateway && bash install-vps.sh` |
+| `vps-gateway/` | VPS: полный набор конфигов (stream.d + sites-available) |
 | `router-forward.sh` | дом-роутер (OpenWrt): `80→edge:80`, `8443→edge:443` |
 
 ## Восстановление
@@ -47,13 +47,13 @@ Upstream'ы edge: `doska → 192.168.2.195:8080`, `mywishes → 192.168.2.251:80
 ставит Caddy, кладёт Caddyfile/edge.env/override, запускает).
 
 ### VPS-шлюз
-На VPS (`root@194.87.239.46`):
-1. `apt install libnginx-mod-stream` (если нет).
-2. В `/etc/nginx/nginx.conf` добавить: `stream { include /etc/nginx/streams.d/*.conf; }`.
-3. Положить `vps-gateway/nginx-stream.conf` → `/etc/nginx/streams.d/gateway.conf`.
-4. Положить `vps-gateway/nginx-http.conf` → `/etc/nginx/sites-available/gateway`, симлинк в `sites-enabled/`.
-5. `default` сделать минимальным (`return 404`); sync1 перевести на `listen 127.0.0.1:9443 ssl proxy_protocol;` + `set_real_ip_from 127.0.0.1; real_ip_header proxy_protocol;`.
-6. `nginx -t && systemctl reload nginx`. Открыть `80/443/8443` в ufw.
+Скопировать на VPS (`root@194.87.239.46`) папку `vps-gateway/` и выполнить:
+```bash
+cd vps-gateway && bash install-vps.sh
+```
+Скрипт поставит `libnginx-mod-stream`, добавит `stream { include /etc/nginx/streams.d/*.conf; }`
+в `nginx.conf`, разложит конфиги (stream + sites: `gateway`, `default`, `sync1`), включит ufw
+и перезагрузит nginx. Подробности — [`vps-gateway/README.md`](vps-gateway/README.md).
 
 ### Роутер дома
 `sh router-forward.sh` (переводит `80`/`8443` на edge).
