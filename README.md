@@ -1,100 +1,76 @@
-# fe-proxy — общий edge-прокси (Caddy) для домашних сервисов
+# fe-proxy — вход в домашние сервисы
 
-Входной reverse-proxy на хосте Proxmox: принимает внешние HTTPS-соединения,
-сам выпускает/продлевает сертификаты Let's Encrypt и проксирует по домену на
-внутренние upstream'ы в LAN. Обслуживает **doska** и **mywishes**.
+Публичный вход для домашних сервисов (doska, mywishes) через **VPS-шлюз**,
+который проксирует в дом, где TLS завершает **edge (Caddy)** на Proxmox.
 
-## Текущее состояние (на случай восстановления)
+```
+клиент ──80/443/8443──> VPS 194.87.239.46 (nginx)
+                         ├─ 443, 8443 : stream+SNI → дом:8443 → edge (TLS)
+                         └─ 80        : http        → дом:80   → edge (ACME/редирект)
+                                   │
+ клиент ──(sync1)──> VPS (локальный nginx :9443)
+```
+
+## Текущее состояние
 
 | Что | Значение |
 | --- | --- |
-| Proxmox-хост | `root@192.168.2.236` |
-| Контейнер | LXC **111**, hostname `edge`, Debian 13, 1 vCPU / 512 МБ / 4 ГБ |
-| LAN-IP edge | `192.168.2.250` |
-| Caddy | 2.11.x (apt, systemd `caddy`) |
-| Слушает | внутренние `:80` и `:443` |
-| Внешний HTTPS | `:8443` (наружу `8443 → edge:443`) |
-| Сертификаты | Let's Encrypt, HTTP-01 через порт 80 (внешний `80 → edge:80`) |
-| Домены | `doska.xn--b1affljii0b4a.xn--p1ai`, `wish.xn--b1affljii0b4a.xn--p1ai` |
+| VPS-шлюз | `root@194.87.239.46`, Ubuntu 24.04, системный nginx (+ `libnginx-mod-stream`) |
+| Внешние порты VPS | `80`, `443`, `8443` |
+| VPS → дом | `443/8443 → 95.105.16.47:8443` (SNI `doska.*`/`wish.*`), `80 → 95.105.16.47:80` |
+| Дом-роутер | `80 → edge:80`, `8443 → edge:443` (порт `443` дома занят xray — не трогаем) |
+| Home edge | LXC **111** `edge`, Debian 13, IP `192.168.2.250`, Caddy |
+| Печатает TLS | Caddy на edge (сертификаты Let's Encrypt, HTTP-01 через :80) |
+| Реальный IP клиента | передаётся `PROXY protocol` (VPS → edge) |
 
-Upstream'ы (web-контейнеры, слушают LAN:8080):
+Upstream'ы edge: `doska → 192.168.2.195:8080`, `mywishes → 192.168.2.251:8080`.
 
-| Домен | Upstream |
+Домены: `https://doska.мкузнецов.рф`, `https://wish.мкузнецов.рф` (стандартный 443;
+старые ссылки `:8443` тоже работают). A-записи указывают на **VPS** (`194.87.239.46`).
+
+## Файлы
+
+| Файл | Куда |
 | --- | --- |
-| `doska.xn--b1affljii0b4a.xn--p1ai` | `192.168.2.195:8080` (VM doska) |
-| `wish.xn--b1affljii0b4a.xn--p1ai` | `192.168.2.251:8080` (LXC mywishes) |
+| `Caddyfile` | home edge: `/etc/caddy/Caddyfile` |
+| `edge.env` | home edge: `/etc/caddy/edge.env` (домены + LAN-адреса, без секретов) |
+| `override.conf` | home edge: `/etc/systemd/system/caddy.service.d/override.conf` |
+| `install-edge.sh` | запуск на PVE (создаёт LXC + Caddy) |
+| `vps-gateway/nginx-stream.conf` | VPS: `/etc/nginx/streams.d/gateway.conf` |
+| `vps-gateway/nginx-http.conf` | VPS: `/etc/nginx/sites-available/gateway` |
+| `router-forward.sh` | дом-роутер (OpenWrt): `80→edge:80`, `8443→edge:443` |
 
-Публичные адреса: `https://doska.мкузнецов.рф:8443`, `https://wish.мкузнецов.рф:8443`.
+## Восстановление
 
-## Файлы в этой папке
+### Home edge
+На PVE (`root@192.168.2.236`), из этой папки: `bash install-edge.sh` (создаёт LXC 111,
+ставит Caddy, кладёт Caddyfile/edge.env/override, запускает).
 
-| Файл | Куда на edge |
-| --- | --- |
-| `Caddyfile` | `/etc/caddy/Caddyfile` |
-| `edge.env` | `/etc/caddy/edge.env` (без секретов: домены + LAN-адреса) |
-| `override.conf` | `/etc/systemd/system/caddy.service.d/override.conf` |
-| `install-edge.sh` | запускать на PVE от root (создаёт LXC и ставит Caddy) |
-| `router-forward.sh` | запускать на роутере (OpenWrt) от root |
+### VPS-шлюз
+На VPS (`root@194.87.239.46`):
+1. `apt install libnginx-mod-stream` (если нет).
+2. В `/etc/nginx/nginx.conf` добавить: `stream { include /etc/nginx/streams.d/*.conf; }`.
+3. Положить `vps-gateway/nginx-stream.conf` → `/etc/nginx/streams.d/gateway.conf`.
+4. Положить `vps-gateway/nginx-http.conf` → `/etc/nginx/sites-available/gateway`, симлинк в `sites-enabled/`.
+5. `default` сделать минимальным (`return 404`); sync1 перевести на `listen 127.0.0.1:9443 ssl proxy_protocol;` + `set_real_ip_from 127.0.0.1; real_ip_header proxy_protocol;`.
+6. `nginx -t && systemctl reload nginx`. Открыть `80/443/8443` в ufw.
 
-## Восстановление с нуля
-
-### 1. Edge-контейнер + Caddy
-
-На хосте Proxmox (`root@192.168.2.236`), из этой папки:
-
-```bash
-bash install-edge.sh
-```
-
-Скрипт создаёт LXC `111` (Debian 13, IP `192.168.2.250`), ставит Caddy из
-apt-репозитория, кладёт `Caddyfile`/`edge.env`/`override.conf`, проверяет
-конфиг (`caddy validate`) и запускает сервис.
-
-### 2. Проброс портов на роутере
-
-На роутере (`root@192.168.2.1`, OpenWrt), из этой папки:
-
-```bash
-sh router-forward.sh
-```
-
-Переводит `80 → edge:80` и `8443 → edge:443` (по именам redirect-секций
-`doska-http`/`doska-https-alt`). Порт `443` не трогается — он занят xray-reality.
-Скрипт сначала делает бэкап `/etc/config/firewall`.
-
-### 3. DNS
-
-A-записи обоих доменов → белый IP (`95.105.16.47`). Без DNS сертификат не выпустится.
-
-### 4. Firewall на хостах приложений
-
-На хосте каждого приложения порт `8080` должен быть доступен **только с edge**:
-
-```bash
-sudo ufw allow from 192.168.2.250 to any port 8080 proto tcp
-```
+### Роутер дома
+`sh router-forward.sh` (переводит `80`/`8443` на edge).
 
 ## Проверка
 
 ```bash
-# сертификаты выпущены:
-ssh root@192.168.2.236 'pct exec 111 -- journalctl -u caddy -n 50' | grep -i 'certificate obtained'
-# сайты отвечают:
-curl -fsS https://wish.мкузнецов.рф:8443/health          # {"status":"ok"}
-curl -fsS https://doska.мкузнецов.рф:8443/api/health
-curl -I  http://wish.мкузнецов.рф                        # 302 → https://…:8443
+curl -fsS https://wish.мкузнецов.рф/health           # {"status":"ok"}
+curl -fsS https://doska.мкузнецов.рф/api/health
+curl -fsS https://wish.мкузнецов.рф:8443/health       # старые ссылки
+curl -I  http://wish.мкузнецов.рф                     # 302 → https://wish.…/
 ```
 
 ## Важные нюансы
 
-- **Не задавать `https_port 8443`.** Тогда Caddy переключается на TLS-ALPN на
-  нестандартном порту, который Let's Encrypt не проверяет, и сертификат не
-  выпускается. Правильно: Caddy слушает внутренний `:443`, наружу проброшен
-  `8443`, а HTTP-редирект ведёт на `https://{host}:8443` (прописано в `Caddyfile`).
-- **`Zerossl` не поддерживает `.рф`** (`rejectedIdentifier`). Работает только
-  Let's Encrypt (HTTP-01 на порту 80). Caddy сам перебирает CA.
-- **`X-Forwarded-*` перезаписываются** edge'ом (`{remote_host}`/`{scheme}`/`{hostport}`),
-  чтобы клиент не мог подделать proto/ip; приложения доверяют заголовкам от
-  любого источника и порт `8080` не публикуют наружу.
-- Обновление конфига на edge: скопировать `Caddyfile`, затем
-  `pct exec 111 -- systemctl reload caddy` (или `restart`).
+- **VPS = L4 (stream), сертификаты на edge.** Не терминируем TLS на VPS; домены идут по SNI на home:8443.
+- **PROXY protocol:** VPS `proxy_protocol on`, edge принимает его в `servers :443` с `allow 194.87.239.46/32`. Без `allow` Caddy игнорирует заголовок (fallback `ignore`), и клиенты выглядели бы как VPS.
+- **Не задавать `https_port` на edge** (иначе Caddy уйдёт в TLS-ALPN на нестандартном порту и LE не выпустит сертификат). HTTP-редирект на edge ведёт на стандартный `https://{host}`.
+- **ZeroSSL не принимает `.рф`** — работает Let's Encrypt (HTTP-01).
+- **sync1** обслуживает локальный nginx VPS на `127.0.0.1:9443`; наружу его отдаёт stream.

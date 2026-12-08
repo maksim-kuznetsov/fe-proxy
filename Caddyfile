@@ -1,14 +1,22 @@
 {
 	email {$ACME_EMAIL}
+	servers :443 {
+		listener_wrappers {
+			proxy_protocol {
+				allow 194.87.239.46/32
+			}
+			tls
+		}
+	}
 }
 
-# HTTP: ACME HTTP-01 и редирект на внешний HTTPS-порт 8443.
+# HTTP: ACME HTTP-01 и редирект на стандартный 443 (вход через VPS).
 http://{$DOSKA_DOMAIN} {
-	redir https://{host}:8443{uri}
+	redir https://{host}{uri}
 }
 
 http://{$MYWISHES_DOMAIN} {
-	redir https://{host}:8443{uri}
+	redir https://{host}{uri}
 }
 
 {$DOSKA_DOMAIN} {
